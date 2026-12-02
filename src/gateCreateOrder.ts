@@ -193,7 +193,9 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     );
   }
   const { currency, symbol } = price;
-  const amount = price.reservationFee / 100; // Convert paise/cents to rupees/dollars
+  // Smallest unit (paise / cents), as Razorpay expects and as fulfil.ts compares
+  // against payment.amount. Do not convert to rupees here.
+  const amount = price.reservationFee;
   const taxableValue = Math.round(amount / (1 + GST_RATE));
   const orderId = `NESO${now.toMillis()}${uid.slice(0, 3)}`;
   const orderRef = firestore.collection("orders").doc(orderId);

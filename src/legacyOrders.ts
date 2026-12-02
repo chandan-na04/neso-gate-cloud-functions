@@ -1,7 +1,6 @@
-import { getApp, getApps, initializeApp } from "firebase-admin/app";
 import { getDatabase, getDatabaseWithUrl } from "firebase-admin/database";
 import * as logger from "firebase-functions/logger";
-import { LEGACY_RTDB_URL } from "./config.js";
+import { LEGACY_RTDB_URL, adminApp } from "./config.js";
 import type { OrderDoc } from "./types.js";
 
 /**
@@ -57,7 +56,7 @@ export function buildLegacyOrder({
 }
 
 function legacyDb() {
-  const app = getApps().length ? getApp() : initializeApp();
+  const app = adminApp();
   const url = LEGACY_RTDB_URL.value();
   return url ? getDatabaseWithUrl(url, app) : getDatabase(app);
 }

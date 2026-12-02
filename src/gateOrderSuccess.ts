@@ -24,7 +24,7 @@ interface WebhookBody {
 }
 
 export const gateOrderSuccess = onRequest(
-  { maxInstances: 20, cors: true },
+  { maxInstances: 20, cors: true, invoker: "public" },
   async (req, res) => {
     if (req.method !== "POST") {
       logger.warn("razorpayWebhook: wrong method", { method: req.method });
