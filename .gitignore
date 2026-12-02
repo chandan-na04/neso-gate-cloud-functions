@@ -1,0 +1,9 @@
+node_modules/
+lib/
+*.log
+.env.local
+.env.*.local
+*-secret.json
+/service-key.json
+
+.env

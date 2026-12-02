@@ -1,0 +1,24 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "gate",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "src",
+        "firebase-debug.log",
+        "*.local",
+        ".env.example",
+        "*-secret.json"
+      ],
+      "predeploy": ["npm run build"]
+    }
+  ],
+  "emulators": {
+    "functions": { "port": 5001 },
+    "firestore": { "port": 8080 },
+    "auth": { "port": 9099 },
+    "ui": { "enabled": true }
+  }
+}

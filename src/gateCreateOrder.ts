@@ -1,0 +1,302 @@
+import { Timestamp } from "firebase-admin/firestore";
+import * as logger from "firebase-functions/logger";
+import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { z } from "zod";
+import {
+  GST_RATE,
+  RAZORPAY_KEY_ID,
+  RESERVATION_ORDER_TTL_MS,
+  db,
+  isLive,
+} from "./config.js";
+import { razorpayClient } from "./razorpay.js";
+import type { BatchDoc, OrderDoc, PricingRegion } from "./types.js";
+
+// Test-mode amounts in the smallest unit (paise / cents).
+const TEST_ORDER: Record<PricingRegion, { amount: number; currency: string }> =
+  {
+    indian: { amount: 99900, currency: "INR" },
+    us: { amount: 2000, currency: "USD" },
+  };
+
+// India pays the "indian" price; every other country pays the "us" (USD) price.
+const regionFor = (country: string): PricingRegion =>
+  country === "IN" ? "indian" : "us";
+
+// 15-char Indian GSTIN, e.g. 22AAAAA0000A1Z5
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+// Only identity/billing details come from the client. All pricing is read
+// from the batch on the server; the client never sends an amount.
+const input = z
+  .object({
+    batchId: z.string().min(1).max(100),
+    // Coupons are not supported for GATE reservations yet: only null is accepted.
+    coupon: z.null().optional(),
+    user: z.object({
+      // Billing country, ISO 3166-1 alpha-2 ("IN", "US", "NP", ...). Picks the price.
+      country: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z]{2}$/),
+      state: z.string().trim().min(1).max(100),
+      name: z.string().trim().min(1).max(100),
+      address: z.string().trim().min(1).max(500),
+      mobileNo: z.string().trim().min(8).max(16),
+    }),
+    gstn: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => v === "" || GSTIN_RE.test(v), "invalid GSTIN")
+      .default(""),
+    platform: z.string().trim().min(1).max(20),
+    domain: z.string().trim().min(1).max(100),
+    termsVersion: z.string().min(1).max(50),
+  })
+  // A GSTIN only makes sense for an Indian billing address.
+  .refine((d) => d.gstn === "" || d.user.country === "IN", {
+    path: ["gstn"],
+    message: "GSTIN requires an Indian billing address",
+  });
+
+export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    logger.warn("createOrder: rejected, no auth");
+    throw new HttpsError("unauthenticated", "Sign in to continue.");
+  }
+
+  const parsed = input.safeParse(request.data);
+  if (!parsed.success) {
+    // Field paths and codes only; never log the values (email, phone).
+    logger.warn("createOrder: invalid request", {
+      uid,
+      issues: parsed.error.issues.map((i) => ({
+        path: i.path.join("."),
+        code: i.code,
+      })),
+    });
+    throw new HttpsError("invalid-argument", "Invalid request.");
+  }
+  const { batchId, user, gstn, platform, domain, termsVersion } = parsed.data;
+  // Email comes from the signed-in account, not the request body.
+  const contact = {
+    name: user.name,
+    email: request.auth?.token.email ?? "",
+    phone: user.mobileNo,
+  };
+  const razorpay = razorpayClient();
+  const region = regionFor(user.country);
+  const notesBase = {
+    app: "gate",
+    kind: "reservation",
+    uid,
+    batchId,
+    country: user.country,
+  };
+
+  // Test mode: dummy Razorpay order only. Nothing is read from or written to Firestore.
+  if (!isLive()) {
+    const test = TEST_ORDER[region];
+    let order;
+    try {
+      order = await razorpay.orders.create({
+        amount: test.amount,
+        currency: test.currency,
+        receipt: `test_${uid}_${Date.now()}`.slice(0, 40),
+        notes: { ...notesBase, mode: "test" },
+      });
+    } catch (err) {
+      logger.error("createOrder[test]: razorpay orders.create failed", {
+        uid,
+        batchId,
+        err,
+      });
+      throw new HttpsError(
+        "unavailable",
+        "Could not start payment. Try again.",
+      );
+    }
+    logger.info("createOrder[test]: order created", {
+      uid,
+      razorpayOrderId: order.id,
+    });
+    return {
+      mode: "test",
+      razorpayOrderId: order.id,
+      keyId: RAZORPAY_KEY_ID.value(),
+      amount: test.amount,
+      currency: test.currency,
+    };
+  }
+
+  const firestore = db();
+  const batchSnap = await firestore.doc(`batches/${batchId}`).get();
+  if (!batchSnap.exists) {
+    logger.warn("createOrder: batch not found", { uid, batchId });
+    throw new HttpsError("not-found", "Batch not found.");
+  }
+  const batch = batchSnap.data() as BatchDoc;
+
+  const now = Timestamp.now();
+  if (batch.salesPaused) {
+    logger.warn("createOrder: sales paused", { uid, batchId });
+    throw new HttpsError("failed-precondition", "Registrations are paused.");
+  }
+  if (
+    now.toMillis() < batch.reservationOpensAt.toMillis() ||
+    now.toMillis() > batch.reservationClosesAt.toMillis()
+  ) {
+    logger.warn("createOrder: outside registration window", {
+      uid,
+      batchId,
+      now: now.toDate().toISOString(),
+      opensAt: batch.reservationOpensAt.toDate().toISOString(),
+      closesAt: batch.reservationClosesAt.toDate().toISOString(),
+    });
+    throw new HttpsError(
+      "failed-precondition",
+      "Registration window is closed.",
+    );
+  }
+
+  const registrationId = `${uid}_${batchId}`;
+  const existing = await firestore
+    .doc(`preRegistrations/${registrationId}`)
+    .get();
+  if (existing.exists) {
+    logger.warn("createOrder: already registered", {
+      uid,
+      batchId,
+      registrationId,
+    });
+    throw new HttpsError("already-exists", "You have already registered.");
+  }
+
+  const price = batch.pricing?.[region];
+  if (
+    !price ||
+    typeof price.currency !== "string" ||
+    !Number.isInteger(price.reservationFee) ||
+    price.reservationFee <= 0
+  ) {
+    logger.error("createOrder: batch has no valid pricing for region", {
+      uid,
+      batchId,
+      region,
+    });
+    throw new HttpsError(
+      "failed-precondition",
+      "Registration is not available in your country yet.",
+    );
+  }
+  const { currency, symbol } = price;
+  const amount = price.reservationFee / 100; // Convert paise/cents to rupees/dollars
+  const taxableValue = Math.round(amount / (1 + GST_RATE));
+  const orderId = `NESO${now.toMillis()}${uid.slice(0, 3)}`;
+  const orderRef = firestore.collection("orders").doc(orderId);
+  const expiresAt = Timestamp.fromMillis(
+    now.toMillis() + RESERVATION_ORDER_TTL_MS,
+  );
+
+  let razorpayOrderId: string;
+  try {
+    const order = await razorpay.orders.create({
+      amount,
+      currency,
+      receipt: orderRef.id,
+      notes: { ...notesBase, orderId: orderRef.id, mode: "live" },
+    });
+    razorpayOrderId = order.id;
+  } catch (err) {
+    logger.error("createOrder: razorpay orders.create failed", {
+      uid,
+      batchId,
+      orderId,
+      amount,
+      currency,
+      err,
+    });
+    throw new HttpsError("unavailable", "Could not start payment. Try again.");
+  }
+
+  const orderDoc: OrderDoc = {
+    kind: "reservation",
+    uid,
+    batchId,
+    courseId: batch.courseId,
+    registrationId,
+    pricingRegion: region,
+    currency,
+    seats: 1,
+    unitPrice: amount,
+    grossAmount: amount,
+    creditApplied: 0,
+    total: amount,
+    taxableValue,
+    gstAmount: amount - taxableValue,
+    razorpayOrderId,
+    receipt: orderRef.id,
+    status: "created",
+    flags: [],
+    registration: {
+      contact,
+      country: user.country,
+      state: user.state,
+      address: user.address,
+      gstn,
+      platform,
+      domain,
+      termsVersion,
+    },
+    payment: null,
+    createdAt: now,
+    expiresAt,
+    updatedAt: now,
+  };
+
+  // One batch so the order and its Razorpay lookup are created together.
+  const writes = firestore.batch();
+  writes.create(orderRef, orderDoc); // fails on an ID collision instead of overwriting
+  writes.set(firestore.doc(`orderIndex/${razorpayOrderId}`), {
+    orderId: orderRef.id,
+    uid,
+    batchId,
+    kind: "reservation",
+  });
+  try {
+    await writes.commit();
+  } catch (err) {
+    // The Razorpay order already exists but has no Firestore record, so it can
+    // never be fulfilled. Log its ID so it can be traced and ignored.
+    logger.error("createOrder: firestore commit failed after razorpay order", {
+      uid,
+      batchId,
+      orderId,
+      razorpayOrderId,
+      err,
+    });
+    throw new HttpsError("internal", "Could not start payment. Try again.");
+  }
+
+  logger.info("createOrder: order created", {
+    uid,
+    batchId,
+    orderId,
+    razorpayOrderId,
+    amount,
+    currency,
+  });
+
+  return {
+    mode: "live",
+    orderId: orderRef.id,
+    razorpayOrderId,
+    keyId: RAZORPAY_KEY_ID.value(),
+    amount,
+    currency,
+    symbol,
+  };
+});

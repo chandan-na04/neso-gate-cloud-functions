@@ -1,0 +1,28 @@
+{
+  "name": "neso-gate-cloud-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions,firestore,auth",
+    "deploy": "firebase deploy --only functions:gate:gateOrderSuccess",
+    "deploy:gateCreateOrder": "firebase deploy --only functions:gate:gateCreateOrder",
+    "deploy:webhook": "firebase deploy --only functions:gate:gateOrderSuccess",
+    "deploy:verify": "firebase deploy --only functions:gate:verifyGatePayment",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.1.0",
+    "razorpay": "^2.9.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.6.3"
+  }
+}
