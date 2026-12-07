@@ -10,7 +10,6 @@ export const GST_RATE = 0.18;
 // test = show Razorpay checkout only, never touch Firestore. live = full flow.
 export const RAZORPAY_MODE = defineString("RAZORPAY_MODE", { default: "test" });
 export const RAZORPAY_KEY_ID = defineString("RAZORPAY_KEY_ID");
-// Read from .env at deploy time (not Secret Manager, which is billed per secret).
 export const RAZORPAY_KEY_SECRET = defineString("RAZORPAY_KEY_SECRET");
 export const RAZORPAY_WEBHOOK_SECRET = defineString("RAZORPAY_WEBHOOK_SECRET");
 

@@ -20,12 +20,12 @@ const input = z.object({
  * Fallback for when the webhook is slow: the client sends what Checkout returned.
  * Runs the same idempotent fulfilment as the webhook.
  */
-export const verifyGatePayment = onCall(
+export const gateVerifyPayment = onCall(
   { maxInstances: 20 },
   async (request) => {
     const uid = request.auth?.uid;
     if (!uid) {
-      logger.warn("verifyGatePayment: rejected, no auth");
+      logger.warn("verifyPayment: rejected, no auth");
       throw new HttpsError("unauthenticated", "Sign in to continue.");
     }
 

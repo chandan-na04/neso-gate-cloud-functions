@@ -48,6 +48,12 @@ export const gateOrderSuccess = onRequest(
     const eventId = req.get("x-razorpay-event-id") ?? "";
     const payment = body.payload?.payment?.entity;
     const notes = payment?.notes ?? body.payload?.order?.entity.notes;
+    logger.info("razorpayWebhook: received", {
+      event: body.event,
+      eventId,
+      paymentId: payment?.id ?? null,
+      razorpayOrderId: payment?.order_id ?? null,
+    });
 
     if (noteOf(notes, "app") !== "gate") {
       logger.debug("razorpayWebhook: not a GATE event, ignored", {
