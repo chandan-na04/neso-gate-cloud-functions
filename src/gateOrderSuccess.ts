@@ -9,6 +9,7 @@ import {
 } from "./config.js";
 import { fulfilPayment } from "./fulfil.js";
 import {
+  errInfo,
   hmacHex,
   noteOf,
   safeEqualHex,
@@ -26,6 +27,10 @@ interface WebhookBody {
 export const gateOrderSuccess = onRequest(
   { maxInstances: 20, cors: true, invoker: "public" },
   async (req, res) => {
+    logger.info("razorpayWebhook: start", {
+      method: req.method,
+      eventId: req.get("x-razorpay-event-id") ?? null,
+    });
     if (req.method !== "POST") {
       logger.warn("razorpayWebhook: wrong method", { method: req.method });
       res.status(405).send("Method not allowed");
@@ -43,6 +48,7 @@ export const gateOrderSuccess = onRequest(
       res.status(400).send("Invalid signature");
       return;
     }
+    logger.info("razorpayWebhook: signature verified");
 
     const body = req.body as WebhookBody;
     const eventId = req.get("x-razorpay-event-id") ?? "";
@@ -76,11 +82,16 @@ export const gateOrderSuccess = onRequest(
       return;
     }
 
+    logger.info("razorpayWebhook: live mode, processing", {
+      event: body.event,
+      eventId,
+    });
     const firestore = db();
     const eventRef = firestore.doc(`webhookEvents/razorpay_${eventId}`);
 
     try {
       if (eventId) {
+        logger.info("razorpayWebhook: checking for duplicate event", { eventId });
         const seen = await eventRef.get();
         if (seen.exists && seen.get("processedAt")) {
           logger.info("razorpayWebhook: duplicate event", {
@@ -97,7 +108,17 @@ export const gateOrderSuccess = onRequest(
         (body.event === "payment.captured" || body.event === "order.paid") &&
         payment
       ) {
+        logger.info("razorpayWebhook: calling fulfilPayment", {
+          eventId,
+          paymentId: payment.id,
+          razorpayOrderId: payment.order_id,
+        });
         result = await fulfilPayment(payment);
+        logger.info("razorpayWebhook: fulfilPayment returned", {
+          eventId,
+          paymentId: payment.id,
+          result,
+        });
       } else if (body.event === "payment.failed" && payment) {
         // A student can retry on the same Razorpay order, so only record the failure.
         logger.warn("razorpayWebhook: payment failed", {
@@ -113,10 +134,29 @@ export const gateOrderSuccess = onRequest(
             updatedAt: Timestamp.now(),
           });
           result = "failure_recorded";
+          logger.info("razorpayWebhook: failure recorded on order", {
+            eventId,
+            orderId: idx.get("orderId"),
+          });
+        } else {
+          logger.info("razorpayWebhook: payment.failed for unknown order", {
+            eventId,
+            razorpayOrderId: payment.order_id,
+          });
         }
+      } else {
+        logger.info("razorpayWebhook: event type not handled", {
+          eventId,
+          event: body.event,
+          hasPayment: !!payment,
+        });
       }
 
       if (eventId) {
+        logger.info("razorpayWebhook: saving webhookEvents record", {
+          eventId,
+          result,
+        });
         await eventRef.set({
           event: body.event,
           razorpayOrderId: payment?.order_id ?? null,
@@ -145,7 +185,7 @@ export const gateOrderSuccess = onRequest(
         event: body.event,
         paymentId: payment?.id ?? null,
         razorpayOrderId: payment?.order_id ?? null,
-        err,
+        err: errInfo(err),
       });
       res.status(500).send("error");
     }

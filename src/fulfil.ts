@@ -66,6 +66,7 @@ export async function fulfilPayment(
       return "already_paid";
     }
 
+    // Same key createOrder checked for duplicates: `${uid}_${batchYear}`.
     const regRef = firestore.doc(`preRegistrations/${order.registrationId}`);
     const regSnap = await tx.get(regRef);
     const batchSnap = await tx.get(firestore.doc(`batches/${order.batchId}`));
@@ -154,6 +155,7 @@ export async function fulfilPayment(
       tx.set(regRef, {
         uid: order.uid,
         batchId: order.batchId,
+        batchYear: order.batchYear ?? batch?.batchYear ?? null,
         courseId: order.courseId,
         status: "reserved",
         entry: "reservation",
@@ -167,6 +169,7 @@ export async function fulfilPayment(
           paymentId: payment.id,
           amount: order.total,
           currency: expectedCurrency,
+          gstRate: order.gstRate ?? null,
           taxableValue: order.taxableValue,
           gstAmount: order.gstAmount,
           taxDocNo: null,

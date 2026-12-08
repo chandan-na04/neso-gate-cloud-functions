@@ -5,7 +5,6 @@ import { defineString } from "firebase-functions/params";
 export const REGION = "asia-east2";
 export const DATABASE_ID = "neso-gate";
 export const RESERVATION_ORDER_TTL_MS = 20 * 60 * 1000;
-export const GST_RATE = 0.18;
 
 // test = show Razorpay checkout only, never touch Firestore. live = full flow.
 export const RAZORPAY_MODE = defineString("RAZORPAY_MODE", { default: "test" });

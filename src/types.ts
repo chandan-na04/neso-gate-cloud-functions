@@ -3,6 +3,8 @@ import type { Timestamp } from "firebase-admin/firestore";
 export interface BatchDoc {
   title: string;
   courseId: string;
+  /** Exam year this batch prepares for, e.g. 2027. Part of the registration key. */
+  batchYear: number;
   reservationOpensAt: Timestamp;
   reservationClosesAt: Timestamp;
   balanceDueBy: Timestamp;
@@ -36,6 +38,9 @@ export interface OrderDoc {
   uid: string;
   batchId: string;
   courseId: string;
+  /** Missing on orders created before the key moved to `${uid}_${batchYear}`. */
+  batchYear?: number;
+  /** preRegistrations doc ID: `${uid}_${batchYear}`. */
   registrationId: string;
   pricingRegion?: PricingRegion;
   /** Currency of every amount on this order. Missing on older orders = "INR". */
@@ -45,6 +50,8 @@ export interface OrderDoc {
   grossAmount: number;
   creditApplied: number;
   total: number;
+  /** GST percentage applied (e.g. 18), from gstRate/India. Missing on older orders. */
+  gstRate?: number;
   taxableValue: number;
   gstAmount: number;
   razorpayOrderId: string;

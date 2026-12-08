@@ -35,3 +35,26 @@ export interface RazorpayPaymentEntity {
 // Razorpay returns [] instead of {} when there are no notes.
 export const noteOf = (notes: RazorpayPaymentEntity["notes"], key: string) =>
   notes && !Array.isArray(notes) ? notes[key] : undefined;
+
+/**
+ * Error objects serialize to `{}` in Cloud Logging (their fields are not
+ * enumerable). Razorpay SDK errors are plain objects with statusCode/error.
+ * Flatten both into something readable.
+ */
+export const errInfo = (err: unknown) => {
+  if (err instanceof Error) {
+    const e = err as Error & { code?: unknown; details?: unknown };
+    return {
+      name: e.name,
+      message: e.message,
+      code: e.code ?? null,
+      details: e.details ?? null,
+      stack: e.stack ?? null,
+    };
+  }
+  try {
+    return JSON.parse(JSON.stringify(err));
+  } catch {
+    return String(err);
+  }
+};

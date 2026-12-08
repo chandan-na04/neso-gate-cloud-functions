@@ -12,7 +12,7 @@
     "deploy": "firebase deploy --only functions:gate:gateOrderSuccess",
     "deploy:gateCreateOrder": "firebase deploy --only functions:gate:gateCreateOrder",
     "deploy:webhook": "firebase deploy --only functions:gate:gateOrderSuccess",
-    "deploy:verify": "firebase deploy --only functions:gate:verifyGatePayment",
+    "deploy:verify": "firebase deploy --only functions:gate:gateVerifyPayment",
     "logs": "firebase functions:log"
   },
   "dependencies": {

@@ -25,7 +25,7 @@ export interface LegacyOrderInput {
  * retry always produces the same key and overwrites instead of duplicating.
  */
 export function legacyOrderKey(order: OrderDoc): string {
-  return `GATE${order.createdAt.toMillis()}${order.uid.slice(0, 3)}`;
+  return `NESO${order.createdAt.toMillis()}${order.uid.slice(0, 3)}`;
 }
 
 export function buildLegacyOrder({
