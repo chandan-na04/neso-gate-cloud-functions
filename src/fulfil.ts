@@ -121,7 +121,7 @@ export async function fulfilPayment(
     tx.update(orderRef, {
       status: "paid",
       payment: { paymentId: payment.id, paidAt, method },
-      flags: FieldValue.arrayUnion(...flags),
+      ...(flags.length ? { flags: FieldValue.arrayUnion(...flags) } : {}),
       updatedAt: now,
     });
 

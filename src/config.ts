@@ -6,15 +6,11 @@ export const REGION = "asia-east2";
 export const DATABASE_ID = "neso-gate";
 export const RESERVATION_ORDER_TTL_MS = 20 * 60 * 1000;
 
-// test = show Razorpay checkout only, never touch Firestore. live = full flow.
-export const RAZORPAY_MODE = defineString("RAZORPAY_MODE", { default: "test" });
 export const RAZORPAY_KEY_ID = defineString("RAZORPAY_KEY_ID");
 export const RAZORPAY_KEY_SECRET = defineString("RAZORPAY_KEY_SECRET");
 export const RAZORPAY_WEBHOOK_SECRET = defineString("RAZORPAY_WEBHOOK_SECRET");
 
 export const LEGACY_RTDB_URL = defineString("LEGACY_RTDB_URL", { default: "" });
-
-export const isLive = () => RAZORPAY_MODE.value() === "live";
 
 export const adminApp = () =>
   getApps().some((a) => a.name === "[DEFAULT]") ? getApp() : initializeApp();

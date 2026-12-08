@@ -2,21 +2,9 @@ import { Timestamp } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
-import {
-  RAZORPAY_KEY_ID,
-  RESERVATION_ORDER_TTL_MS,
-  db,
-  isLive,
-} from "./config.js";
+import { RAZORPAY_KEY_ID, RESERVATION_ORDER_TTL_MS, db } from "./config.js";
 import { errInfo, razorpayClient } from "./razorpay.js";
 import type { BatchDoc, OrderDoc, PricingRegion } from "./types.js";
-
-// Test-mode amounts in the smallest unit (paise / cents).
-const TEST_ORDER: Record<PricingRegion, { amount: number; currency: string }> =
-  {
-    indian: { amount: 99900, currency: "INR" },
-    us: { amount: 2000, currency: "USD" },
-  };
 
 // India pays the "indian" price; every other country pays the "us" (USD) price.
 const regionFor = (country: string): PricingRegion =>
@@ -63,7 +51,7 @@ const input = z
 
 export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
   const uid = request.auth?.uid;
-  logger.info("createOrder: start", { uid: uid ?? null, live: isLive() });
+  logger.info("createOrder: start", { uid: uid ?? null });
   if (!uid) {
     logger.warn("createOrder: rejected, no auth");
     throw new HttpsError("unauthenticated", "Sign in to continue.");
@@ -105,46 +93,6 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     hasGstn: gstn !== "",
     platform,
   });
-
-  // Test mode: dummy Razorpay order only. Nothing is read from or written to Firestore.
-  if (!isLive()) {
-    const test = TEST_ORDER[region];
-    let order;
-    logger.info("createOrder[test]: creating razorpay order", {
-      uid,
-      amount: test.amount,
-      currency: test.currency,
-    });
-    try {
-      order = await razorpay.orders.create({
-        amount: test.amount,
-        currency: test.currency,
-        receipt: `test_${uid}_${Date.now()}`.slice(0, 40),
-        notes: { ...notesBase, mode: "test" },
-      });
-    } catch (err) {
-      logger.error("createOrder[test]: razorpay orders.create failed", {
-        uid,
-        batchId,
-        err: errInfo(err),
-      });
-      throw new HttpsError(
-        "unavailable",
-        "Could not start payment. Try again.",
-      );
-    }
-    logger.info("createOrder[test]: order created", {
-      uid,
-      razorpayOrderId: order.id,
-    });
-    return {
-      mode: "test",
-      razorpayOrderId: order.id,
-      keyId: RAZORPAY_KEY_ID.value(),
-      amount: test.amount,
-      currency: test.currency,
-    };
-  }
 
   const firestore = db();
   logger.info("createOrder: loading batch", { uid, batchId });

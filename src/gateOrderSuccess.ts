@@ -1,12 +1,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import { onRequest } from "firebase-functions/v2/https";
-import {
-  RAZORPAY_MODE,
-  RAZORPAY_WEBHOOK_SECRET,
-  db,
-  isLive,
-} from "./config.js";
+import { RAZORPAY_WEBHOOK_SECRET, db } from "./config.js";
 import { fulfilPayment } from "./fulfil.js";
 import {
   errInfo,
@@ -70,19 +65,7 @@ export const gateOrderSuccess = onRequest(
       return;
     }
 
-    if (!isLive()) {
-      logger.info(`razorpayWebhook [${RAZORPAY_MODE.value()}]`, {
-        event: body.event,
-        eventId,
-        paymentId: payment?.id,
-        orderId: payment?.order_id,
-        amount: payment?.amount,
-      });
-      res.status(200).send("test mode: logged only");
-      return;
-    }
-
-    logger.info("razorpayWebhook: live mode, processing", {
+    logger.info("razorpayWebhook: processing", {
       event: body.event,
       eventId,
     });

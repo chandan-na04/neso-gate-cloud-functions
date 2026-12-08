@@ -1,7 +1,7 @@
 import * as logger from "firebase-functions/logger";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
-import { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, db, isLive } from "./config.js";
+import { RAZORPAY_KEY_SECRET, db } from "./config.js";
 import { fulfilPayment } from "./fulfil.js";
 import {
   errInfo,
@@ -25,7 +25,7 @@ export const gateVerifyPayment = onCall(
   { maxInstances: 20 },
   async (request) => {
     const uid = request.auth?.uid;
-    logger.info("verifyPayment: start", { uid: uid ?? null, live: isLive() });
+    logger.info("verifyPayment: start", { uid: uid ?? null });
     if (!uid) {
       logger.warn("verifyPayment: rejected, no auth");
       throw new HttpsError("unauthenticated", "Sign in to continue.");
@@ -59,11 +59,6 @@ export const gateVerifyPayment = onCall(
         "permission-denied",
         "Payment signature is invalid.",
       );
-    }
-
-    // Test mode: signature check only, no database access.
-    if (!isLive()) {
-      return { mode: "test", verified: true, keyId: RAZORPAY_KEY_ID.value() };
     }
 
     const idx = await db().doc(`orderIndex/${razorpayOrderId}`).get();
