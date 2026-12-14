@@ -1,7 +1,6 @@
-import { getDatabase, getDatabaseWithUrl } from "firebase-admin/database";
 import * as logger from "firebase-functions/logger";
-import { LEGACY_RTDB_URL, adminApp } from "./config.js";
-import type { OrderDoc } from "./types.js";
+import { db, legacyDb } from "./config.js";
+import type { BatchDoc, OrderDoc } from "./types.js";
 
 /**
  * Mirrors a paid GATE order into the default RTDB `Orders` node so the existing
@@ -28,18 +27,17 @@ export function legacyOrderKey(order: OrderDoc): string {
   return `NESO${order.createdAt.toMillis()}${order.uid.slice(0, 3)}`;
 }
 
-export function buildLegacyOrder({
-  order,
-  paymentId,
-  paidAt,
-  method,
-}: LegacyOrderInput) {
+export function buildLegacyOrder(
+  { order, paymentId, paidAt, method }: LegacyOrderInput,
+  planTitle: string,
+) {
   const { contact, address, gstn } = order.registration;
   // RTDB rejects `undefined`, so every field gets a concrete value.
   return {
     address,
     amt: order.total, // smallest unit (paise / cents), as in existing records
     coupon: "",
+    isGateOrder: true,
     createdAt: Math.floor(paidAt.getTime() / 1000),
     currency: order.currency ?? "INR",
     discount: 0,
@@ -48,17 +46,24 @@ export function buildLegacyOrder({
     mobile: contact.phone,
     name: contact.name,
     paymentMethod: method ?? "",
-    plan: "gate-reservation",
+    purchases: {
+      plan: planTitle,
+      status: "pre-registration",
+    },
     trans_id: paymentId,
     user: order.uid,
     validity: 0,
   };
 }
 
-function legacyDb() {
-  const app = adminApp();
-  const url = LEGACY_RTDB_URL.value();
-  return url ? getDatabaseWithUrl(url, app) : getDatabase(app);
+async function batchTitle(batchId: string): Promise<string> {
+  const snap = await db().doc(`batches/${batchId}`).get();
+  const title = (snap.data() as BatchDoc | undefined)?.title;
+  if (!title) {
+    // Not worth failing the webhook over: the payment is already recorded.
+    logger.warn("mirrorToLegacyOrders: batch has no title", { batchId });
+  }
+  return title ?? "";
 }
 
 /**
@@ -69,7 +74,8 @@ export async function mirrorToLegacyOrders(
   input: LegacyOrderInput,
 ): Promise<string> {
   const key = legacyOrderKey(input.order);
-  await legacyDb().ref(`Orders/${key}`).set(buildLegacyOrder(input));
+  const planTitle = await batchTitle(input.order.batchId);
+  await legacyDb().ref(`Orders/${key}`).set(buildLegacyOrder(input, planTitle));
   logger.info("mirrorToLegacyOrders: written", {
     key,
     paymentId: input.paymentId,

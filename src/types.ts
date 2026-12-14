@@ -23,7 +23,13 @@ export interface RegionPricing {
 }
 
 export interface RegistrationData {
-  contact: { name: string; email: string; phone: string };
+  contact: {
+    name: string;
+    email: string;
+    phone: string;
+    /** Missing on orders created before OTP verification. */
+    phoneVerified?: boolean;
+  };
   country?: string;
   state: string;
   address: string;

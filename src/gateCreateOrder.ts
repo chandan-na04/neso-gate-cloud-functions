@@ -3,6 +3,7 @@ import * as logger from "firebase-functions/logger";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { RAZORPAY_KEY_ID, RESERVATION_ORDER_TTL_MS, db } from "./config.js";
+import { isPhoneVerified, normalizePhone } from "./phone.js";
 import { errInfo, razorpayClient } from "./razorpay.js";
 import type { BatchDoc, OrderDoc, PricingRegion } from "./types.js";
 
@@ -70,11 +71,25 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     throw new HttpsError("invalid-argument", "Invalid request.");
   }
   const { batchId, user, gstn, platform, domain, termsVersion } = parsed.data;
+  // Checked here, never taken from the client. Unverified users can still pay.
+  const phone = normalizePhone(user.mobileNo, user.country);
+  let phoneVerified = false;
+  if (phone) {
+    try {
+      phoneVerified = await isPhoneVerified(uid, phone);
+    } catch (err) {
+      logger.warn("createOrder: phone verification lookup failed", {
+        uid,
+        err: errInfo(err),
+      });
+    }
+  }
   // Email comes from the signed-in account, not the request body.
   const contact = {
     name: user.name,
     email: request.auth?.token.email ?? user.mail,
-    phone: user.mobileNo,
+    phone: phone ?? user.mobileNo,
+    phoneVerified,
   };
   const razorpay = razorpayClient();
   const region = regionFor(user.country);
