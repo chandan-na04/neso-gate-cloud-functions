@@ -4,12 +4,13 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { RAZORPAY_KEY_ID, RESERVATION_ORDER_TTL_MS, db } from "./config.js";
 import { isPhoneVerified, normalizePhone } from "./phone.js";
+import { clientIp, lookupGeo } from "./geo.js";
 import { errInfo, razorpayClient } from "./razorpay.js";
 import type { BatchDoc, OrderDoc, PricingRegion } from "./types.js";
 
-// India pays the "indian" price; every other country pays the "us" (USD) price.
+// India pays the "IN" price; every other country pays the "US" (USD) price.
 const regionFor = (country: string): PricingRegion =>
-  country === "IN" ? "indian" : "us";
+  country === "IN" ? "IN" : "US";
 
 // 15-char Indian GSTIN, e.g. 22AAAAA0000A1Z5
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -49,6 +50,35 @@ const input = z
     path: ["gstn"],
     message: "GSTIN requires an Indian billing address",
   });
+
+type PhaseKind = OrderDoc["kind"];
+
+/** The phase that is enabled and inside its window at `now`, or null. */
+function activePhase(
+  batch: BatchDoc,
+  now: Timestamp,
+  ctx: { uid: string; batchId: string },
+): PhaseKind | null {
+  for (const kind of ["registration", "preRegistration"] as const) {
+    const phase = batch.phases?.[kind];
+    if (!phase?.enabled) continue;
+    // Dates typed in as strings are a setup mistake, not a closed window.
+    if (
+      !(phase.opensAt instanceof Timestamp) ||
+      !(phase.closesAt instanceof Timestamp)
+    ) {
+      logger.error("createOrder: phase has invalid dates", { ...ctx, kind });
+      continue;
+    }
+    if (
+      now.toMillis() >= phase.opensAt.toMillis() &&
+      now.toMillis() <= phase.closesAt.toMillis()
+    ) {
+      return kind;
+    }
+  }
+  return null;
+}
 
 export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
   const uid = request.auth?.uid;
@@ -92,18 +122,26 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     phoneVerified,
   };
   const razorpay = razorpayClient();
-  const region = regionFor(user.country);
+  // The price region comes from the caller's IP, not from the billing country
+  // the client typed. If the lookup fails we fall back to the client's value so
+  // checkout still works; the fallback is flagged on the order.
+  const geo = await lookupGeo(
+    clientIp(request.rawRequest.headers, request.rawRequest.socket.remoteAddress),
+  );
+  const pricingCountry = geo?.countryCode ?? user.country;
+  const region = regionFor(pricingCountry);
   const notesBase = {
     app: "gate",
-    kind: "reservation",
     uid,
     batchId,
     country: user.country,
+    ipCountry: geo?.countryCode ?? "unknown",
   };
   logger.info("createOrder: request validated", {
     uid,
     batchId,
     country: user.country,
+    ipCountry: geo?.countryCode ?? null,
     region,
     hasGstn: gstn !== "",
     platform,
@@ -132,20 +170,42 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     logger.warn("createOrder: sales paused", { uid, batchId });
     throw new HttpsError("failed-precondition", "Registrations are paused.");
   }
-  if (
-    now.toMillis() < batch.reservationOpensAt.toMillis() ||
-    now.toMillis() > batch.reservationClosesAt.toMillis()
-  ) {
-    logger.warn("createOrder: outside registration window", {
+  if (batch.status !== "published") {
+    logger.warn("createOrder: batch not published", {
+      uid,
+      batchId,
+      status: batch.status ?? null,
+    });
+    throw new HttpsError(
+      "failed-precondition",
+      "Registration is not available for this batch yet.",
+    );
+  }
+
+  // The order kind follows whichever phase is open right now. Registration is
+  // checked first so it wins if the two windows ever overlap.
+  const kind = activePhase(batch, now, { uid, batchId });
+  if (!kind) {
+    logger.warn("createOrder: no phase open", {
       uid,
       batchId,
       now: now.toDate().toISOString(),
-      opensAt: batch.reservationOpensAt.toDate().toISOString(),
-      closesAt: batch.reservationClosesAt.toDate().toISOString(),
     });
     throw new HttpsError(
       "failed-precondition",
       "Registration window is closed.",
+    );
+  }
+  logger.info("createOrder: active phase", { uid, batchId, kind });
+  if (kind === "registration") {
+    // Full-price checkout (seats, credit, EMI) is not built yet.
+    logger.warn("createOrder: registration phase has no checkout yet", {
+      uid,
+      batchId,
+    });
+    throw new HttpsError(
+      "failed-precondition",
+      "Registration is not open for purchase yet.",
     );
   }
 
@@ -189,8 +249,8 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
   if (
     !price ||
     typeof price.currency !== "string" ||
-    !Number.isInteger(price.reservationFee) ||
-    price.reservationFee <= 0
+    !Number.isInteger(price.preRegistrationFee) ||
+    price.preRegistrationFee <= 0
   ) {
     logger.error("createOrder: batch has no valid pricing for region", {
       uid,
@@ -205,7 +265,7 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
   const { currency, symbol } = price;
   // Smallest unit (paise / cents), as Razorpay expects and as fulfil.ts compares
   // against payment.amount. Do not convert to rupees here.
-  const amount = price.reservationFee;
+  const amount = price.preRegistrationFee;
 
   // GST percentage from gstRate/India.rates (stored as "18" or 18).
   const gstRate = Number(gstSnap.get("rates"));
@@ -246,7 +306,7 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
       amount,
       currency,
       receipt: orderRef.id,
-      notes: { ...notesBase, orderId: orderRef.id, mode: "live" },
+      notes: { ...notesBase, kind, orderId: orderRef.id, mode: "live" },
     });
     razorpayOrderId = order.id;
     logger.info("createOrder: razorpay order created", {
@@ -267,7 +327,7 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
   }
 
   const orderDoc: OrderDoc = {
-    kind: "reservation",
+    kind,
     uid,
     batchId,
     courseId: batch.courseId,
@@ -310,7 +370,7 @@ export const gateCreateOrder = onCall({ maxInstances: 20 }, async (request) => {
     orderId: orderRef.id,
     uid,
     batchId,
-    kind: "reservation",
+    kind,
   });
   logger.info("createOrder: committing order + orderIndex to firestore", {
     uid,

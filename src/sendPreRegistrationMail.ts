@@ -30,7 +30,7 @@ export async function sendPreRegistrationEmail(
         id: "pre-registration-confirmation",
         variables: {
           invoiceUrl: "www.nesoacademy.org/dashboard/purchase-history",
-          amountPaid: `${mail.currency} ${mail.amount}`,
+          amountPaid: `${mail.currency} ${mail.amount.toFixed(2)}`,
           paymentDate: mail.paymentDate,
           studentName: mail.name,
         },

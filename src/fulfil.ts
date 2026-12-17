@@ -177,7 +177,8 @@ export async function fulfilPayment(
         },
         creditAvailable: order.total,
         creditUsedInOrderId: null,
-        balanceDueBy: batch?.balanceDueBy ?? null,
+        // The balance is paid during the registration phase.
+        balanceDueBy: batch?.phases?.registration?.closesAt ?? null,
         balance: null,
         passId: null,
         enrollmentId: null,

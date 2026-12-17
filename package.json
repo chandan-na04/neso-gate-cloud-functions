@@ -14,7 +14,8 @@
     "deploy:webhook": "firebase deploy --only functions:gate:gateOrderSuccess",
     "deploy:verify": "firebase deploy --only functions:gate:gateVerifyPayment",
     "deploy:registrationMail": "firebase deploy --only functions:gate:gatePreRegistrationMail",
-    "deploy:otp": "firebase deploy --only functions:gate:gateSendOtp,functions:gate:gateVerifyOtp",
+    "deploy:all": "firebase deploy --only functions:gate:gateCreateOrder,functions:gate:gateOrderSuccess,functions:gate:gateVerifyPayment,functions:gate:gatePreRegistrationMail",
+    "deploy:otp":"firebase deploy --only functions:gate:gateSendOtp,functions:gate:gateVerifyOtp",
     "logs": "firebase functions:log"
   },
   "dependencies": {

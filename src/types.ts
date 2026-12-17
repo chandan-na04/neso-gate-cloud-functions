@@ -5,21 +5,37 @@ export interface BatchDoc {
   courseId: string;
   /** Exam year this batch prepares for, e.g. 2027. Part of the registration key. */
   batchYear: number;
-  reservationOpensAt: Timestamp;
-  reservationClosesAt: Timestamp;
-  balanceDueBy: Timestamp;
+  rollPrefix: string;
+  /** Only "published" batches can be bought. */
+  status: string;
   salesPaused: boolean;
+  classStartAt: Timestamp;
+  passRedeemBy: Timestamp;
+  phases: {
+    preRegistration: BatchPhase;
+    registration: BatchPhase & { requires: string | null };
+  };
   pricing: Record<PricingRegion, RegionPricing>;
 }
 
-export type PricingRegion = "indian" | "us";
+export interface BatchPhase {
+  enabled: boolean;
+  opensAt: Timestamp;
+  closesAt: Timestamp;
+}
 
+export type PricingRegion = "IN" | "US";
+
+/** Amounts are in the currency's smallest unit (paise / cents). */
 export interface RegionPricing {
   currency: string;
   symbol: string;
-  reservationFee: number;
-  fullPrice: number;
-  groupTier: { minSeats: number; perSeat: number }[];
+  preRegistrationFee: number;
+  price: number;
+  groupTiers: { minSeats: number; perSeat: number }[];
+  minGroupSeats: number;
+  maxGroupSeats: number;
+  emiEnabled: boolean;
 }
 
 export interface RegistrationData {
@@ -39,8 +55,10 @@ export interface RegistrationData {
   termsVersion: string;
 }
 
+type Reservation = "preRegistration" | "registration";
+
 export interface OrderDoc {
-  kind: "reservation";
+  kind: Reservation;
   uid: string;
   batchId: string;
   courseId: string;
