@@ -11,7 +11,7 @@ import { sendWhatsappOtp } from "./whatsapp.js";
 const OTP_HASH_SECRET = defineString("OTP_HASH_SECRET");
 
 const MAX_ATTEMPTS = 3;
-const MAX_SENDS = 3;
+const MAX_SENDS = 10;
 const RESEND_COOLDOWN_MS = 30 * 1000;
 const CODE_TTL_MS = 10 * 60 * 1000;
 /** Limits reset after this long. */
@@ -34,6 +34,15 @@ const hashOtp = (uid: string, phone: string, otp: string) =>
   createHmac("sha256", OTP_HASH_SECRET.value())
     .update(`${uid}:${phone}:${otp}`)
     .digest("hex");
+
+function formatWait(sec: number): string {
+  if (sec >= 3600) {
+    const h = Math.ceil(sec / 3600);
+    return `${h} hour${h > 1 ? "s" : ""}`;
+  }
+  const m = Math.max(Math.ceil(sec / 60), 1);
+  return `${m} minute${m > 1 ? "s" : ""}`;
+}
 
 const otpRef = (uid: string) => db().doc(`phoneOtps/${uid}`);
 
@@ -77,8 +86,17 @@ export const gateSendOtp = onCall({ maxInstances: 20 }, async (request) => {
     const attemptsLeft = Math.max(MAX_ATTEMPTS - attempts, 0);
 
     if (attemptsLeft === 0 || sendCount >= MAX_SENDS) {
+      const retryAfterSec = doc
+        ? Math.max(Math.ceil((doc.purgeAt.toMillis() - now) / 1000), 1)
+        : 0;
+      const sendLimitHit = sendCount >= MAX_SENDS;
       return {
         status: "exhausted" as const,
+        reason: sendLimitHit ? ("send_limit" as const) : ("attempts" as const),
+        message: sendLimitHit
+          ? `You have requested the maximum of ${MAX_SENDS} OTPs. Please try again in ${formatWait(retryAfterSec)}.`
+          : `Too many incorrect attempts. Please try again in ${formatWait(retryAfterSec)}.`,
+        retryAfterSec,
         attemptsLeft,
         canContinue: true,
       };
